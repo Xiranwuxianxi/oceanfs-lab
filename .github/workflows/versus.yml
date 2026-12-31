@@ -1,0 +1,33 @@
+name: versus
+on:
+  push: {branches: [main], paths: [".github/workflows/versus.yml"]}
+  workflow_dispatch:
+permissions: {contents: read}
+env: {OBSERVER_DATAFILE_SIZE: 14G, OBSERVER_SQL_BIND_ADDRESS: 127.0.0.1, OBSHELL_BIND_ADDRESS: 127.0.0.1, AUTO_REGISTER_MONITORING: "false", OCEANFS_HOST: 127.0.0.1, OCEANFS_PORT: 32881, OCEANFS_USER: root@fs}
+jobs:
+  versus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: {first: [ours, pr19, ours2, pr19b]}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build both and start OceanSeek
+        run: |
+          mkdir bin; git init -q pr19; git -C pr19 fetch -q --depth 1 --filter=blob:none https://github.com/oceanbase/oceanseek.git refs/pull/19/head
+          git -C pr19 sparse-checkout set oceanfs; git -C pr19 remote add origin https://github.com/oceanbase/oceanseek.git
+          git -C pr19 config remote.origin.promisor true; git -C pr19 config remote.origin.partialclonefilter blob:none
+          git -C pr19 checkout -q FETCH_HEAD; git -C pr19 rev-parse HEAD
+          bash .github/actions-start.sh & p=$!
+          (cd pr19/oceanfs && cargo +stable build --release 2>&1 | tail -2); cp pr19/oceanfs/target/release/oceanfs bin/pr19
+          (cd oceanfs && cargo build --release 2>&1 | tail -1); cp oceanfs/target/release/oceanfs bin/ours
+          wait $p; ls -l bin
+      - name: Alternate on one machine, a new database each time
+        run: |
+          case ${{ matrix.first }} in ours*) o="ours pr19 pr19 ours";; *) o="pr19 ours ours pr19";; esac
+          n=0; for who in $o $o; do n=$((n+1))
+            export OCEANFS_BIN=bin/$who OCEANFS_DATABASE=v$n OCEANFS_DB=v$n OCEANFS_RUNTIME_DIR=/tmp/v$n
+            timeout 200 python3 oceanfs/tests/bench.py 2000 r$n.json > out 2>&1 || { echo "$who FAILED"; tail -5 out; continue; }
+            python3 -c "import json;r=json.load(open('r$n.json'));print('ROUND $n $who import',r['import_ms'],'usable',r['usable_branch_ms'],'drop',r['drop_ms'],[(t['fork'],t['mount'],t['read']) for t in r['trials']])"
+          done
