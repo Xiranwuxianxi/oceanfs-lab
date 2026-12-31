@@ -24,6 +24,26 @@ jobs:
           ./build.sh; cp target/release/oceanfs ../bin/oceanfs; file ../bin/*
       - uses: actions/upload-artifact@v4
         with: {name: bin, path: bin}
+  distributions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: "rockylinux:9", install: "dnf install -y -q gcc", static: 0}
+          - {image: "rockylinux:9", install: "dnf install -y -q --enablerepo=crb gcc glibc-static", static: 1}
+          - {image: "debian:12", install: "apt-get update -qq; apt-get install -y -qq curl gcc libc6-dev ca-certificates", static: 1}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build as the README says
+        run: |
+          docker run --rm -v $PWD/oceanfs:/oceanfs ${{ matrix.image }} sh -ec '
+            { ${{ matrix.install }}; } > /dev/null 2>&1
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none > /dev/null 2>&1; . "$HOME/.cargo/env"
+            cd /oceanfs; ./build.sh 2>&1 | tail -3; target/release/oceanfs --help | head -2; ldd target/release/oceanfs || true'
+          file oceanfs/target/release/oceanfs | tee kind
+          [ $(grep -c "statically linked" kind) = ${{ matrix.static }} ]
   functional:
     needs: build
     runs-on: ubuntu-24.04
