@@ -28,6 +28,8 @@ jobs:
           (cd oceanfs && rustup toolchain install && rustup component add clippy)
           (cd pr16/oceanfs && cargo +stable build --release 2>&1 | tail -3 && cp target/release/oceanfs ../../bin/pr16) & p=$!
           cd oceanfs; cargo clippy --release -- -D warnings; cargo build --release; cp target/release/oceanfs ../bin/ours; cd ..
+          git fetch -q --depth 1 origin 4703dab4deb28f5986904c432dc367abc835f65c; git archive FETCH_HEAD oceanfs | tar x --one-top-level=prev
+          (cd prev/oceanfs && CARGO_TARGET_DIR=$PWD/../../oceanfs/target cargo build --release && cp ../../oceanfs/target/release/oceanfs ../../bin/prev)
           wait $p
           ls -l bin/ours bin/pr16
       - uses: actions/upload-artifact@v4
@@ -42,7 +44,7 @@ jobs:
         include:
           - {tag: checklist, sudo: "", tests: "import_integrity persistence binary_overwrite empty_files initial_fork_state changes_before_fork snapshot_timing branch_isolation original_isolation branch_lifecycle"}
           - {tag: checklist-root, sudo: "sudo -E", tests: "import_integrity persistence binary_overwrite empty_files initial_fork_state changes_before_fork snapshot_timing branch_isolation original_isolation branch_lifecycle"}
-          - {tag: crashes, sudo: "sudo -E", tests: "crash_keeps_synced_data repeated_crashes fork_is_a_point_in_time cold_fork_chain drop_parent_keeps_child"}
+          - {tag: crashes, sudo: "sudo -E", tests: "crash_keeps_synced_data repeated_crashes commands_right_after_exit fork_is_a_point_in_time cold_fork_chain drop_parent_keeps_child"}
           - {tag: random, sudo: "sudo -E", tests: "random_operations posix_details many_agents errors_are_reported"}
     steps:
       - uses: actions/checkout@v4
@@ -52,13 +54,25 @@ jobs:
       - name: Test
         env: {OCEANFS_BIN: bin/ours}
         run: ${{ matrix.sudo }} timeout 600 python3 oceanfs/tests/e2e.py ${{ matrix.tests }}
+  diag:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: bin, path: bin}
+      - run: chmod +x bin/*; bash .github/actions-start.sh; sudo apt-get install -y -qq strace > /dev/null
+      - run: timeout 600 python3 diag.py $PWD/bin/prev $PWD/bin/ours
   compare:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
-      matrix: {order: ["ours pr16 pr17", "pr16 pr17 ours", "pr17 ours pr16"]}
+      matrix:
+        order: ["ours pr16 pr17", "pr16 pr17 ours", "pr17 ours pr16"]
+        include: [{order: ours, space: 1}, {order: pr16, space: 1}, {order: pr17, space: 1}]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -75,11 +89,11 @@ jobs:
           python3 -c "import pymysql; pymysql.connect(host='127.0.0.1',port=32881,user='root@fs').cursor().execute('create database pr17')"
       - name: Compare on one machine and one database
         run: |
-          export STORAGE_CMD="docker compose exec -T minio du -sb /data" SETTLE_CMD="python3 sql.py freeze"
+          [ "${{ matrix.space }}" ] && export STORAGE_CMD="python3 sql.py size" SETTLE_CMD="python3 sql.py compact"
           export PR17_DIR=$PWD/pr17; cat bin/pr16.sha
           for who in ${{ matrix.order }}; do
             echo "=== $who"
-            OCEANFS_BIN=bin/$who OCEANFS_DB_PREFIX=pr16 timeout 700 python3 oceanfs/tests/bench.py 2000 || { echo "$who FAILED"; bad=1; }
+            OCEANFS_BIN=bin/$who OCEANFS_DB_PREFIX=pr16 timeout 1500 python3 oceanfs/tests/bench.py 2000 || { echo "$who FAILED"; bad=1; }
           done
-          python3 sql.py size; docker compose exec -T minio sh -c "du -b /data | sort -rn | head -40" || true
+          cat space.log || true
           exit ${bad:-0}
