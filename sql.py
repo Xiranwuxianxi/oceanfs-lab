@@ -19,8 +19,16 @@ elif sys.argv[1] == "size":
     rows = cur.fetchall()
     du = subprocess.run("docker compose exec -T minio du -sb /data/oceanseek-data", shell=True, capture_output=True, text=True).stdout.split()[0]
     print(int(sum(r[3] for r in rows)))
+    exact = []  # The view above misses large values at times, so also count our own rows and bytes.
+    try:
+        f = pymysql.connect(host="127.0.0.1", port=32881, user="root@fs", database="oceanfs", autocommit=True).cursor()
+        for t, col in ("ofs_branch", "name"), ("ofs_journal", "data"), ("ofs_object", "data"):
+            f.execute(f"select count(*), coalesce(sum(length({col})), 0) from {t}"); n, b = f.fetchone()
+            exact.append(f"{t} {n} rows {int(b)} bytes")
+    except pymysql.Error as e:
+        exact.append(f"no OceanFS tables: {e.args[0]}")
     with open("space.log", "a") as f:
-        print(time.strftime("%X"), "required", int(sum(r[3] for r in rows)), "occupied", int(sum(r[2] for r in rows)), "object storage", du, "tables", len(rows), file=f)
+        print(time.strftime("%X"), "required", int(sum(r[3] for r in rows)), "occupied", int(sum(r[2] for r in rows)), "object storage", du, "tables", len(rows), *exact, file=f)
 else:
     # Merge everything into its final form, so that sizes do not depend on compaction timing.
     for p in ("merger_check_interval='10s'", "ob_compaction_schedule_interval='3s'"):

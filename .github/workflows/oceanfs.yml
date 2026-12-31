@@ -28,8 +28,6 @@ jobs:
           (cd oceanfs && rustup toolchain install && rustup component add clippy)
           (cd pr16/oceanfs && cargo +stable build --release 2>&1 | tail -3 && cp target/release/oceanfs ../../bin/pr16) & p=$!
           cd oceanfs; cargo clippy --release -- -D warnings; cargo build --release; cp target/release/oceanfs ../bin/ours; cd ..
-          git fetch -q --depth 1 origin $(git ls-remote origin refs/heads/prev | cut -f1); git archive FETCH_HEAD oceanfs | tar x --one-top-level=prev
-          (cd prev/oceanfs && CARGO_TARGET_DIR=$PWD/../../oceanfs/target cargo build --release && cp ../../oceanfs/target/release/oceanfs ../../bin/prev)
           wait $p
           ls -l bin/ours bin/pr16
       - uses: actions/upload-artifact@v4
@@ -54,17 +52,6 @@ jobs:
       - name: Test
         env: {OCEANFS_BIN: bin/ours}
         run: ${{ matrix.sudo }} timeout 600 python3 oceanfs/tests/e2e.py ${{ matrix.tests }}
-  diag:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy: {fail-fast: false, matrix: {seed: [1, 2, 3]}}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: {name: bin, path: bin}
-      - run: chmod +x bin/*; bash .github/actions-start.sh
-      - run: timeout 600 python3 diag.py $PWD/bin/prev $PWD/bin/ours ${{ matrix.seed }}
   compare:
     needs: build
     runs-on: ubuntu-24.04

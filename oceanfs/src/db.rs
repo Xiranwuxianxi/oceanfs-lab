@@ -148,39 +148,24 @@ impl Db {
         if *ready {
             return Ok(());
         }
-        // Creating the tables dominates the first import of a small project, so each gets a
-        // connection of its own. Afterwards they serve as the first ones of the pool.
-        let mut conns = std::thread::scope(|s| {
-            let opened: Vec<_> = SCHEMA.iter().map(|_| s.spawn(|| Conn::new(self.opts.clone()))).collect();
-            opened.into_iter().map(|c| c.join().unwrap()).collect::<Result<Vec<_>, _>>()
-        })?;
+        let mut conn = Conn::new(self.opts.clone())?;
         let name = format!("`{}`", self.database.replace('`', "``"));
-        for conn in &mut conns {
-            match conn.query_drop(format!("USE {name}")).map_err(Error::from) {
-                // The user may lack the privilege to create databases, so only try when needed.
-                Err(e) if e.code == UNKNOWN_DATABASE => {
-                    conn.query_drop(format!("CREATE DATABASE IF NOT EXISTS {name}"))?;
-                    conn.query_drop(format!("USE {name}"))?;
-                }
-                other => other?,
+        match conn.query_drop(format!("USE {name}")).map_err(Error::from) {
+            // The user may lack the privilege to create databases, so only try when needed.
+            Err(e) if e.code == UNKNOWN_DATABASE => {
+                conn.query_drop(format!("CREATE DATABASE IF NOT EXISTS {name}"))?;
+                conn.query_drop(format!("USE {name}"))?;
             }
+            other => other?,
         }
-        self.warm(connections - conns.len()); // ready by the time the tables are
-        let have: Vec<String> = conns[0].query("SHOW TABLES LIKE 'ofs\\_%'")?;
+        self.warm(connections - 1); // ready by the time the tables are
+        let have: Vec<String> = conn.query("SHOW TABLES LIKE 'ofs\\_%'")?;
         if have.len() < SCHEMA.len() {
-            let created = std::thread::scope(|s| {
-                let running: Vec<_> =
-                    conns.iter_mut().zip(SCHEMA).map(|(c, sql)| s.spawn(move || c.query_drop(sql))).collect();
-                running.into_iter().map(|r| r.join().unwrap()).fold(Ok(()), Result::and)
-            });
-            if created.is_err() {
-                // Perhaps concurrent changes are refused. One by one also gives a clear error.
-                for sql in SCHEMA {
-                    conns[0].query_drop(sql)?;
-                }
+            for sql in SCHEMA {
+                conn.query_drop(sql)?;
             }
         }
-        self.pool.lock().unwrap().extend(conns);
+        self.pool.lock().unwrap().push(conn);
         *ready = true;
         Ok(())
     }

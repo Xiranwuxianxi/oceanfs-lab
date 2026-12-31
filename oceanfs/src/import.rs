@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::Arc;
 
-const WORKERS: usize = 16;
+const WORKERS: usize = 8;
 
 /// `len` bytes at `off` of file `file`, always within one chunk.
 struct Part {
