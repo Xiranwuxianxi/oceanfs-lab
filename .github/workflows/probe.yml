@@ -1,5 +1,5 @@
 name: probe
-on: [push, workflow_dispatch]
+on: {push: {paths: [probe.py]}, workflow_dispatch: {}}
 permissions: {contents: read}
 jobs:
   probe:

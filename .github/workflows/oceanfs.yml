@@ -1,0 +1,73 @@
+name: oceanfs
+on:
+  push: {paths: ["oceanfs/**", ".github/**", "sql.py"]}
+  workflow_dispatch:
+permissions: {contents: read}
+env:
+  OBSERVER_DATAFILE_SIZE: 14G
+  OBSERVER_SQL_BIND_ADDRESS: 127.0.0.1
+  OBSHELL_BIND_ADDRESS: 127.0.0.1
+  AUTO_REGISTER_MONITORING: "false"
+  OCEANFS_HOST: 127.0.0.1
+  OCEANFS_PORT: 32881
+  OCEANFS_USER: root@fs
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build this implementation and PR 16
+        run: |
+          mkdir bin; git init -q pr16
+          git -C pr16 fetch -q --depth 1 --filter=blob:none https://github.com/oceanbase/oceanseek.git refs/pull/16/head
+          git -C pr16 sparse-checkout set oceanfs; git -C pr16 remote add origin https://github.com/oceanbase/oceanseek.git
+          git -C pr16 config remote.origin.promisor true; git -C pr16 config remote.origin.partialclonefilter blob:none
+          git -C pr16 checkout -q FETCH_HEAD; git -C pr16 rev-parse HEAD | tee bin/pr16.sha
+          (cd oceanfs && rustup toolchain install && rustup component add clippy)
+          (cd pr16/oceanfs && cargo +stable build --release 2>&1 | tail -3 && cp target/release/oceanfs ../../bin/pr16) & p=$!
+          (cd oceanfs && cargo clippy --release -- -D warnings && cargo build --release) && cp oceanfs/target/release/oceanfs bin/ours
+          wait $p || echo "PR 16 did not build"
+          ls -l bin
+      - uses: actions/upload-artifact@v4
+        with: {name: bin, path: bin}
+  functional:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {tag: checklist, sudo: "", tests: "import_integrity persistence binary_overwrite empty_files initial_fork_state changes_before_fork snapshot_timing branch_isolation original_isolation branch_lifecycle"}
+          - {tag: checklist-root, sudo: "sudo -E", tests: "import_integrity persistence binary_overwrite empty_files initial_fork_state changes_before_fork snapshot_timing branch_isolation original_isolation branch_lifecycle"}
+          - {tag: crashes, sudo: "sudo -E", tests: "crash_keeps_synced_data repeated_crashes fork_is_a_point_in_time cold_fork_chain drop_parent_keeps_child"}
+          - {tag: random, sudo: "sudo -E", tests: "random_operations posix_details many_agents errors_are_reported"}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: bin, path: bin}
+      - run: chmod +x bin/*; bash .github/actions-start.sh
+      - name: Test
+        env: {OCEANFS_BIN: bin/ours}
+        run: ${{ matrix.sudo }} timeout 600 python3 oceanfs/tests/e2e.py ${{ matrix.tests }}
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix: {order: ["ours pr16", "pr16 ours", "ours pr16 "]}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: bin, path: bin}
+      - run: chmod +x bin/*; bash .github/actions-start.sh
+      - name: Compare on one machine and one database
+        run: |
+          export STORAGE_CMD="docker compose exec -T minio du -sb /data" SETTLE_CMD="python3 sql.py freeze"
+          cat bin/pr16.sha
+          for who in ${{ matrix.order }}; do
+            echo "=== $who"
+            OCEANFS_BIN=bin/$who OCEANFS_DB_PREFIX=pr16 timeout 700 python3 oceanfs/tests/bench.py 2000 || echo "$who FAILED"
+          done
