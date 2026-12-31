@@ -17,19 +17,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Build this implementation and PR 16
+      - name: Build
         run: |
-          mkdir bin; git init -q pr16
-          git -C pr16 fetch -q --depth 1 --filter=blob:none https://github.com/oceanbase/oceanseek.git refs/pull/16/head
-          git -C pr16 sparse-checkout set oceanfs; git -C pr16 remote add origin https://github.com/oceanbase/oceanseek.git
-          git -C pr16 config remote.origin.promisor true; git -C pr16 config remote.origin.partialclonefilter blob:none
-          git -C pr16 checkout -q FETCH_HEAD; git -C pr16 rev-parse HEAD | tee bin/pr16.sha
-          cp pr17.sh bin/pr17
-          (cd oceanfs && rustup toolchain install && rustup component add clippy)
-          (cd pr16/oceanfs && cargo +stable build --release 2>&1 | tail -3 && cp target/release/oceanfs ../../bin/pr16) & p=$!
-          cd oceanfs; cargo clippy --release -- -D warnings; cargo build --release; cp target/release/oceanfs ../bin/dynamic; ./build.sh; cp target/release/oceanfs ../bin/ours; cd ..; file bin/ours bin/dynamic
-          wait $p
-          ls -l bin/ours bin/pr16
+          mkdir bin; (cd oceanfs && rustup toolchain install && rustup component add clippy)
+          cd oceanfs; cargo clippy --release -- -D warnings; cargo build --release; cp target/release/oceanfs ../bin/dynamic
+          ./build.sh; cp target/release/oceanfs ../bin/oceanfs; file ../bin/*
       - uses: actions/upload-artifact@v4
         with: {name: bin, path: bin}
   functional:
@@ -52,38 +44,23 @@ jobs:
         with: {name: bin, path: bin}
       - run: chmod +x bin/*; bash .github/actions-start.sh
       - name: Test
-        env: {OCEANFS_BIN: "bin/${{ matrix.bin || 'ours' }}", OCEANFS_HOST: "${{ matrix.host || '127.0.0.1' }}"}
+        env: {OCEANFS_BIN: "bin/${{ matrix.bin || 'oceanfs' }}", OCEANFS_HOST: "${{ matrix.host || '127.0.0.1' }}"}
         run: echo 127.0.0.1 ofs-db.test | sudo tee -a /etc/hosts; ${{ matrix.sudo }} timeout 600 python3 oceanfs/tests/e2e.py ${{ matrix.tests }}
-  compare:
+  bench:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        order: ["ours pr16 pr17", "pr16 pr17 ours", "pr17 ours pr16"]
-        include: [{order: ours, space: 1}, {order: pr16, space: 1}, {order: pr17, space: 1}]
+      matrix: {machine: [1, 2, 3, 4]}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: {name: bin, path: bin}
       - run: chmod +x bin/*; bash .github/actions-start.sh
-      - name: Install PR 17 as its README says
+      - name: The three ranking metrics
+        env: {OCEANFS_BIN: bin/oceanfs}
         run: |
-          sudo apt-get install -y -qq libfuse2t64 fuse3 > /dev/null; command -v fusermount
-          git init -q pr17; git -C pr17 fetch -q --depth 1 --filter=blob:none https://github.com/oceanbase/oceanseek.git refs/pull/17/head
-          git -C pr17 sparse-checkout set tools/oceanfs; git -C pr17 remote add origin https://github.com/oceanbase/oceanseek.git
-          git -C pr17 config remote.origin.promisor true; git -C pr17 config remote.origin.partialclonefilter blob:none
-          git -C pr17 checkout -q FETCH_HEAD; git -C pr17 rev-parse HEAD
-          python3 -m venv pr17/venv; pr17/venv/bin/pip install -q -r pr17/tools/oceanfs/requirements.txt
-          python3 -c "import pymysql; pymysql.connect(host='127.0.0.1',port=32881,user='root@fs').cursor().execute('create database pr17')"
-      - name: Compare on one machine and one database
-        run: |
-          [ "${{ matrix.space }}" ] && export STORAGE_CMD="python3 sql.py size" SETTLE_CMD="python3 sql.py compact"
-          export PR17_DIR=$PWD/pr17; cat bin/pr16.sha
-          for who in ${{ matrix.order }}; do
-            echo "=== $who"
-            OCEANFS_BIN=bin/$who OCEANFS_DB_PREFIX=pr16 timeout 1900 python3 oceanfs/tests/bench.py 2000 || { echo "$who FAILED"; bad=1; }
-          done
+          [ ${{ matrix.machine }} = 4 ] && export STORAGE_CMD="python3 sql.py size" SETTLE_CMD="python3 sql.py compact"
+          timeout 1500 python3 oceanfs/tests/bench.py 2000
           cat space.log || true
-          exit ${bad:-0}

@@ -1,5 +1,5 @@
-"""Many interleaved fork + mount + first read cycles of several binaries on one server."""
-import glob, hashlib, os, random, statistics as S, subprocess, sys, tempfile, time
+"""Many interleaved fork + mount + first read cycles of one or more builds on one server."""
+import hashlib, os, random, statistics as S, subprocess, sys, tempfile, time
 bins, N = sys.argv[2:], int(sys.argv[1])
 work = tempfile.mkdtemp(prefix='cyc-'); r = random.Random(5); src = f'{work}/src'; want = {}
 for i in range(2000):
@@ -8,7 +8,7 @@ for i in range(2000):
 names = sorted(want)
 def env(b):
     k = os.path.basename(b)
-    return dict(os.environ, OCEANFS_DATABASE=f'c_{k}', OCEANFS_DB=f'c_{k}', OCEANFS_RUNTIME_DIR=f'{work}/rt-{k}', OCEANFS_STATE_DIR=f'{work}/st-{k}', OFS_REAL=os.path.abspath('bin/new'))
+    return dict(os.environ, OCEANFS_DATABASE=f'c_{k}', OCEANFS_STATE_DIR=f'{work}/st-{k}')
 E = {b: env(b) for b in bins}
 def fs(b, *a):
     t = time.perf_counter(); p = subprocess.run([b, *a], capture_output=True, text=True, env=E[b], timeout=120); t = (time.perf_counter() - t) * 1000
@@ -18,7 +18,6 @@ def check(root):
     for n in names: assert open(f'{root}/{n}', 'rb').read() == want[n], n
 for b in bins:
     k = os.path.basename(b); fs(b, 'import', src, 'main'); fs(b, 'mount', 'main', f'{work}/{k}-main'); check(f'{work}/{k}-main')
-    if k == 'tiny': E[b]['OFS_SOCK'] = glob.glob(f'{work}/st-{k}/*.sock')[0]
 T = {b: [] for b in bins}
 for i in range(N):
     o = bins[i % len(bins):] + bins[:i % len(bins)]
