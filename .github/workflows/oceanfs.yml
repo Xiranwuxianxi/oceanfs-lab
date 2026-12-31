@@ -1,6 +1,6 @@
 name: oceanfs
 on:
-  push: {paths: ["oceanfs/**", ".github/**", "*.py", "*.sh"]}
+  push: {branches: [main], paths: ["oceanfs/**", ".github/**", "*.py", "*.sh"]}
   workflow_dispatch:
 permissions: {contents: read}
 env:
@@ -58,12 +58,13 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    strategy: {fail-fast: false, matrix: {seed: [1, 2, 3]}}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: {name: bin, path: bin}
-      - run: chmod +x bin/*; bash .github/actions-start.sh; sudo apt-get install -y -qq strace > /dev/null
-      - run: timeout 600 python3 diag.py $PWD/bin/prev $PWD/bin/ours
+      - run: chmod +x bin/*; bash .github/actions-start.sh
+      - run: timeout 600 python3 diag.py $PWD/bin/prev $PWD/bin/ours ${{ matrix.seed }}
   compare:
     needs: build
     runs-on: ubuntu-24.04
