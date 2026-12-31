@@ -23,15 +23,23 @@ elif sys.argv[1] == "size":
         print(time.strftime("%X"), "required", int(sum(r[3] for r in rows)), "occupied", int(sum(r[2] for r in rows)), "object storage", du, "tables", len(rows), file=f)
 else:
     # Merge everything into its final form, so that sizes do not depend on compaction timing.
-    cur.execute("select last_scn from CDB_OB_MAJOR_COMPACTION where tenant_id=(select tenant_id from DBA_OB_TENANTS where tenant_name='fs')")
-    before, t0 = cur.fetchone()[0], time.time()
+    for p in ("merger_check_interval='10s'", "ob_compaction_schedule_interval='3s'"):
+        try:
+            cur.execute(f"alter system set {p} tenant=fs")
+        except pymysql.Error as e:
+            print("not set:", p, e, flush=True)
+    state = ("select frozen_scn, global_broadcast_scn, last_scn, last_finish_time, status, is_error, is_suspended from CDB_OB_MAJOR_COMPACTION"
+             " where tenant_id=(select tenant_id from DBA_OB_TENANTS where tenant_name='fs')")
+    cur.execute(state); before, t0, shown = cur.fetchone(), time.time(), None
     cur.execute("alter system major freeze tenant=fs")
-    while time.time() - t0 < 280:
+    while time.time() - t0 < 420:
         time.sleep(1)
-        cur.execute("select last_scn, status from CDB_OB_MAJOR_COMPACTION where tenant_id=(select tenant_id from DBA_OB_TENANTS where tenant_name='fs')")
-        last, status = cur.fetchone()
-        if last > before and status == "IDLE":
+        cur.execute(state); now = cur.fetchone()
+        if now != shown:
+            print(round(time.time() - t0), "s", now, flush=True); shown = now
+        if now[2] > before[2] and now[2] == now[0] and now[4] == "IDLE":
             break
     else:
+        for v in ("GV$OB_COMPACTION_PROGRESS", "GV$OB_COMPACTION_DIAGNOSE_INFO"):
+            cur.execute(f"select * from {v} limit 12"); print(v, [d[0] for d in cur.description], *cur.fetchall(), sep="\n")
         sys.exit("the major compaction did not finish")
-    print("compacted in", round(time.time() - t0), "s", file=open("space.log", "a"))

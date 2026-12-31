@@ -28,7 +28,7 @@ jobs:
           (cd oceanfs && rustup toolchain install && rustup component add clippy)
           (cd pr16/oceanfs && cargo +stable build --release 2>&1 | tail -3 && cp target/release/oceanfs ../../bin/pr16) & p=$!
           cd oceanfs; cargo clippy --release -- -D warnings; cargo build --release; cp target/release/oceanfs ../bin/ours; cd ..
-          git fetch -q --depth 1 origin 4703dab4deb28f5986904c432dc367abc835f65c; git archive FETCH_HEAD oceanfs | tar x --one-top-level=prev
+          git fetch -q --depth 1 origin $(git ls-remote origin refs/heads/prev | cut -f1); git archive FETCH_HEAD oceanfs | tar x --one-top-level=prev
           (cd prev/oceanfs && CARGO_TARGET_DIR=$PWD/../../oceanfs/target cargo build --release && cp ../../oceanfs/target/release/oceanfs ../../bin/prev)
           wait $p
           ls -l bin/ours bin/pr16
@@ -67,7 +67,7 @@ jobs:
   compare:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -93,7 +93,7 @@ jobs:
           export PR17_DIR=$PWD/pr17; cat bin/pr16.sha
           for who in ${{ matrix.order }}; do
             echo "=== $who"
-            OCEANFS_BIN=bin/$who OCEANFS_DB_PREFIX=pr16 timeout 1500 python3 oceanfs/tests/bench.py 2000 || { echo "$who FAILED"; bad=1; }
+            OCEANFS_BIN=bin/$who OCEANFS_DB_PREFIX=pr16 timeout 1900 python3 oceanfs/tests/bench.py 2000 || { echo "$who FAILED"; bad=1; }
           done
           cat space.log || true
           exit ${bad:-0}
