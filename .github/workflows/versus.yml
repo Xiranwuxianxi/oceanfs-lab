@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build both and start OceanSeek
         run: |
+          sudo apt-get install -y -qq libfuse3-dev pkg-config > /dev/null
           mkdir bin; git init -q pr19; git -C pr19 fetch -q --depth 1 --filter=blob:none https://github.com/oceanbase/oceanseek.git refs/pull/19/head
           git -C pr19 sparse-checkout set oceanfs; git -C pr19 remote add origin https://github.com/oceanbase/oceanseek.git
           git -C pr19 config remote.origin.promisor true; git -C pr19 config remote.origin.partialclonefilter blob:none
