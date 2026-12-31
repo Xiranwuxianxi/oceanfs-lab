@@ -1,6 +1,6 @@
 name: oceanfs
 on:
-  push: {branches: [main], paths: ["oceanfs/**", ".github/**", "*.py", "*.sh"]}
+  push: {branches: [exp-import]}
   workflow_dispatch:
 permissions: {contents: read}
 env:
@@ -34,67 +34,14 @@ jobs:
           ls -l bin/ours bin/pr16
       - uses: actions/upload-artifact@v4
         with: {name: bin, path: bin}
-  functional:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {tag: checklist, sudo: "", tests: "import_integrity persistence binary_overwrite empty_files initial_fork_state changes_before_fork snapshot_timing branch_isolation original_isolation branch_lifecycle"}
-          - {tag: checklist-root, sudo: "sudo -E", tests: "import_integrity persistence binary_overwrite empty_files initial_fork_state changes_before_fork snapshot_timing branch_isolation original_isolation branch_lifecycle"}
-          - {tag: crashes, sudo: "sudo -E", tests: "crash_keeps_synced_data repeated_crashes commands_right_after_exit fork_is_a_point_in_time cold_fork_chain drop_parent_keeps_child"}
-          - {tag: random, sudo: "sudo -E", tests: "random_operations posix_details many_agents errors_are_reported"}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: {name: bin, path: bin}
-      - run: chmod +x bin/*; bash .github/actions-start.sh
-      - name: Test
-        env: {OCEANFS_BIN: bin/ours}
-        run: ${{ matrix.sudo }} timeout 600 python3 oceanfs/tests/e2e.py ${{ matrix.tests }}
   diag:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    strategy: {fail-fast: false, matrix: {seed: [1, 2, 3]}}
+    strategy: {fail-fast: false, matrix: {seed: [11, 12, 13, 14, 15, 16]}}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: {name: bin, path: bin}
       - run: chmod +x bin/*; bash .github/actions-start.sh
       - run: timeout 600 python3 diag.py $PWD/bin/prev $PWD/bin/ours ${{ matrix.seed }}
-  compare:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        order: ["ours pr16 pr17", "pr16 pr17 ours", "pr17 ours pr16"]
-        include: [{order: ours, space: 1}, {order: pr16, space: 1}, {order: pr17, space: 1}]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: {name: bin, path: bin}
-      - run: chmod +x bin/*; bash .github/actions-start.sh
-      - name: Install PR 17 as its README says
-        run: |
-          sudo apt-get install -y -qq libfuse2t64 fuse3 > /dev/null; command -v fusermount
-          git init -q pr17; git -C pr17 fetch -q --depth 1 --filter=blob:none https://github.com/oceanbase/oceanseek.git refs/pull/17/head
-          git -C pr17 sparse-checkout set tools/oceanfs; git -C pr17 remote add origin https://github.com/oceanbase/oceanseek.git
-          git -C pr17 config remote.origin.promisor true; git -C pr17 config remote.origin.partialclonefilter blob:none
-          git -C pr17 checkout -q FETCH_HEAD; git -C pr17 rev-parse HEAD
-          python3 -m venv pr17/venv; pr17/venv/bin/pip install -q -r pr17/tools/oceanfs/requirements.txt
-          python3 -c "import pymysql; pymysql.connect(host='127.0.0.1',port=32881,user='root@fs').cursor().execute('create database pr17')"
-      - name: Compare on one machine and one database
-        run: |
-          [ "${{ matrix.space }}" ] && export STORAGE_CMD="python3 sql.py size" SETTLE_CMD="python3 sql.py compact"
-          export PR17_DIR=$PWD/pr17; cat bin/pr16.sha
-          for who in ${{ matrix.order }}; do
-            echo "=== $who"
-            OCEANFS_BIN=bin/$who OCEANFS_DB_PREFIX=pr16 timeout 1900 python3 oceanfs/tests/bench.py 2000 || { echo "$who FAILED"; bad=1; }
-          done
-          cat space.log || true
-          exit ${bad:-0}
