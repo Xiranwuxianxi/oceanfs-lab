@@ -27,7 +27,7 @@ jobs:
           cp pr17.sh bin/pr17
           (cd oceanfs && rustup toolchain install && rustup component add clippy)
           (cd pr16/oceanfs && cargo +stable build --release 2>&1 | tail -3 && cp target/release/oceanfs ../../bin/pr16) & p=$!
-          cd oceanfs; cargo clippy --release -- -D warnings; cargo build --release; cp target/release/oceanfs ../bin/ours; cd ..
+          cd oceanfs; cargo clippy --release -- -D warnings; cargo build --release; cp target/release/oceanfs ../bin/dynamic; ./build.sh; cp target/release/oceanfs ../bin/ours; cd ..; file bin/ours bin/dynamic
           wait $p
           ls -l bin/ours bin/pr16
       - uses: actions/upload-artifact@v4
@@ -43,6 +43,8 @@ jobs:
           - {tag: checklist, sudo: "", tests: "import_integrity persistence binary_overwrite empty_files initial_fork_state changes_before_fork snapshot_timing branch_isolation original_isolation branch_lifecycle"}
           - {tag: checklist-root, sudo: "sudo -E", tests: "import_integrity persistence binary_overwrite empty_files initial_fork_state changes_before_fork snapshot_timing branch_isolation original_isolation branch_lifecycle"}
           - {tag: crashes, sudo: "sudo -E", tests: "crash_keeps_synced_data repeated_crashes commands_right_after_exit fork_is_a_point_in_time cold_fork_chain drop_parent_keeps_child changes_by_another_host"}
+          - {tag: dynamic-root, sudo: "sudo -E", bin: dynamic, tests: "import_integrity persistence branch_lifecycle changes_by_another_host commands_right_after_exit many_agents"}
+          - {tag: hostname, sudo: "", host: ofs-db.test, tests: "import_integrity branch_lifecycle many_agents changes_by_another_host"}
           - {tag: random, sudo: "sudo -E", tests: "random_operations posix_details many_agents errors_are_reported"}
     steps:
       - uses: actions/checkout@v4
@@ -50,8 +52,8 @@ jobs:
         with: {name: bin, path: bin}
       - run: chmod +x bin/*; bash .github/actions-start.sh
       - name: Test
-        env: {OCEANFS_BIN: bin/ours}
-        run: ${{ matrix.sudo }} timeout 600 python3 oceanfs/tests/e2e.py ${{ matrix.tests }}
+        env: {OCEANFS_BIN: "bin/${{ matrix.bin || 'ours' }}", OCEANFS_HOST: "${{ matrix.host || '127.0.0.1' }}"}
+        run: echo 127.0.0.1 ofs-db.test | sudo tee -a /etc/hosts; ${{ matrix.sudo }} timeout 600 python3 oceanfs/tests/e2e.py ${{ matrix.tests }}
   compare:
     needs: build
     runs-on: ubuntu-24.04

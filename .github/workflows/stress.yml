@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          (cd oceanfs && cargo build --release 2>&1 | tail -1) & bash .github/actions-start.sh; wait
+          (cd oceanfs && ./build.sh 2>&1 | tail -1) & bash .github/actions-start.sh; wait
           ls $OCEANFS_BIN; df -h / /mnt; free -m
       - name: Stress ${{ matrix.name }}
         env: {OUTAGE_CMD: "${{ matrix.outage }}"}
