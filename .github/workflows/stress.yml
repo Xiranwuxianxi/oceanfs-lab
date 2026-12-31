@@ -1,0 +1,29 @@
+name: stress
+on:
+  push: {branches: [main], paths: ["oceanfs/**", ".github/workflows/stress.yml"]}
+  workflow_dispatch:
+permissions: {contents: read}
+env: {OBSERVER_DATAFILE_SIZE: 14G, OBSERVER_SQL_BIND_ADDRESS: 127.0.0.1, OBSHELL_BIND_ADDRESS: 127.0.0.1, AUTO_REGISTER_MONITORING: "false", OCEANFS_HOST: 127.0.0.1, OCEANFS_PORT: 32881, OCEANFS_USER: root@fs, OCEANFS_BIN: oceanfs/target/release/oceanfs}
+jobs:
+  stress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: restart, args: outage, outage: "docker compose restart observer"}
+          - {name: kill, args: outage, outage: "docker compose kill -s KILL observer; sleep 5; docker compose start observer"}
+          - {name: long, args: outage, outage: "docker compose stop observer; sleep 100; docker compose start observer"}
+          - {name: 100k, args: scale 100000}
+          - {name: 1M, args: scale 1000000}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          (cd oceanfs && cargo build --release 2>&1 | tail -1) & bash .github/actions-start.sh; wait
+          ls $OCEANFS_BIN; df -h / /mnt; free -m
+      - name: Stress ${{ matrix.name }}
+        env: {OUTAGE_CMD: "${{ matrix.outage }}"}
+        run: timeout 2100 python3 oceanfs/tests/stress.py ${{ matrix.args }}
+      - if: always()
+        run: free -m; df -h /; docker compose ps --format '{{.Service}} {{.Status}}'

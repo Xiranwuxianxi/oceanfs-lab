@@ -1,6 +1,6 @@
 name: oceanfs
 on:
-  push: {branches: [main], paths: ["oceanfs/**", ".github/**", "*.py", "*.sh"]}
+  push: {branches: [main], paths: ["oceanfs/**", ".github/workflows/oceanfs.yml", "*.py", "*.sh"]}
   workflow_dispatch:
 permissions: {contents: read}
 env:
