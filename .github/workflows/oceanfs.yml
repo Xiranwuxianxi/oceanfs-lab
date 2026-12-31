@@ -42,7 +42,7 @@ jobs:
         include:
           - {tag: checklist, sudo: "", tests: "import_integrity persistence binary_overwrite empty_files initial_fork_state changes_before_fork snapshot_timing branch_isolation original_isolation branch_lifecycle"}
           - {tag: checklist-root, sudo: "sudo -E", tests: "import_integrity persistence binary_overwrite empty_files initial_fork_state changes_before_fork snapshot_timing branch_isolation original_isolation branch_lifecycle"}
-          - {tag: crashes, sudo: "sudo -E", tests: "crash_keeps_synced_data repeated_crashes commands_right_after_exit fork_is_a_point_in_time cold_fork_chain drop_parent_keeps_child"}
+          - {tag: crashes, sudo: "sudo -E", tests: "crash_keeps_synced_data repeated_crashes commands_right_after_exit fork_is_a_point_in_time cold_fork_chain drop_parent_keeps_child changes_by_another_host"}
           - {tag: random, sudo: "sudo -E", tests: "random_operations posix_details many_agents errors_are_reported"}
     steps:
       - uses: actions/checkout@v4
