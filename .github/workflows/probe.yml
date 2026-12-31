@@ -9,15 +9,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {tag: small, ls: 1536M, lsc: 2g, ob: 7G, obc: 8g}
-          - {tag: medium, ls: 2G, lsc: 2560m, ob: 8G, obc: 9g}
-          - {tag: official, ls: 3686M, lsc: 4g, ob: 9G, obc: 10g}
+          - {tag: run1, ls: 3686M, lsc: 4g, ob: 9G, obc: 10g}
+          - {tag: run2, ls: 3686M, lsc: 4g, ob: 9G, obc: 10g}
+          - {tag: run3, ls: 3686M, lsc: 4g, ob: 9G, obc: 10g}
     env:
       LOGSERVICE_MEMORY_LIMIT: ${{ matrix.ls }}
       LOGSERVICE_CONTAINER_MEMORY: ${{ matrix.lsc }}
       OBSERVER_MEMORY_LIMIT: ${{ matrix.ob }}
       OBSERVER_CONTAINER_MEMORY: ${{ matrix.obc }}
-      OBSERVER_DATAFILE_SIZE: 6G
+      OBSERVER_DATAFILE_SIZE: 14G
       OBSERVER_SQL_BIND_ADDRESS: 127.0.0.1
       OBSHELL_BIND_ADDRESS: 127.0.0.1
       AUTO_REGISTER_MONITORING: "false"

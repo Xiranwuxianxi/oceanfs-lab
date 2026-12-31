@@ -1,5 +1,5 @@
 """Measure the OceanSeek primitives a forkable file system would rely on."""
-import json, os, statistics as st, sys, threading, time
+import json, os, statistics as st, subprocess, sys, threading, time
 import pymysql
 
 HOST, PORT, PW = "127.0.0.1", 32881, os.environ["OB_PW"]
@@ -44,15 +44,18 @@ def _():
     s = conn("root@sys", PW, "oceanbase")
     info = {"version": q(s, "select version()")[0][0]}
     info["server"] = str(q(s, "select CPU_CAPACITY, MEM_CAPACITY, MEM_ASSIGNED from GV$OB_SERVERS"))
-    for mem in ("4G", "3G", "2G"):
+    for mem, disk in (("4G", "6G"), ("4G", "4G"), ("3G", "4G"), ("3G", "2G"), ("2G", "2G")):
         try:
-            q(s, f"create resource unit u_{mem} max_cpu 2, memory_size '{mem}'")
-            q(s, f"create resource pool p_{mem} unit='u_{mem}', unit_num=1")
-            q(s, f"create tenant fs resource_pool_list=('p_{mem}') set ob_tcp_invited_nodes='%', ob_compatibility_mode='mysql'")
-            info["memory"] = mem
+            q(s, f"create resource unit u max_cpu 2, memory_size '{mem}', data_disk_size '{disk}'")
+            q(s, "create resource pool p unit='u', unit_num=1")
+            q(s, "create tenant fs resource_pool_list=('p') set ob_tcp_invited_nodes='%', ob_compatibility_mode='mysql'")
+            info["unit"] = f"{mem}/{disk}"
             return info
         except pymysql.Error as e:
-            info[f"fail_{mem}"] = str(e)[:200]
+            info[f"fail_{mem}_{disk}"] = str(e)[:300]
+            # A rejected unit keeps its CPU reservation until the pool is gone.
+            for sql in ("drop tenant if exists fs force", "drop resource pool if exists p", "drop resource unit if exists u"):
+                q(s, sql)
     raise RuntimeError(json.dumps(info))
 
 
@@ -150,10 +153,25 @@ def _():
     return {"statement": summary(stmt), "first_correct_read": summary(ready), "drop": summary(drop)}
 
 
-@step("storage_views")
+def bucket_bytes():
+    r = subprocess.run(["docker", "compose", "exec", "-T", "minio", "du", "-sb", "/data"], capture_output=True, text=True)
+    return int(r.stdout.split()[0])
+
+
+@step("storage")
 def _():
     s = conn("root@sys", PW, "oceanbase")
-    return {"like_usage": [r[0] for r in q(s, "select table_name from information_schema.tables where table_schema='oceanbase' and (table_name like '%%SPACE_USAGE%%' or table_name like '%%DDL_TASK%%')")]}
+    views = [r[0] for r in q(s, "select table_name from information_schema.views where table_schema='oceanbase' and table_name like '%SPACE_USAGE%'")]
+    res = {"views": views, "idle_drift": -bucket_bytes()}
+    time.sleep(5); res["idle_drift"] += bucket_bytes()
+    b = bucket_bytes(); q(A, "fork database src to s1"); time.sleep(5); res["fork_database_bytes"] = bucket_bytes() - b
+    b = bucket_bytes(); layered("s"); time.sleep(5); res["fork_one_row_bytes"] = bucket_bytes() - b
+    for v in views:
+        try:
+            res[v] = str(q(s, f"select * from oceanbase.{v} limit 2"))[:300]
+        except pymysql.Error as e:
+            res[v] = str(e)[:100]
+    return res
 
 
 json.dump(out, open("result.json", "w"), indent=1)
