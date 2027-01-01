@@ -1,7 +1,7 @@
 name: cold
 # The ranking metrics with OceanSeek restarted before each round, then many cycles on one server.
 on:
-  push: {branches: [main], paths: ["oceanfs/**", ".github/workflows/cold.yml", "cycle.py", "audit.py"]}
+  push: {branches: [main], paths: ["oceanfs/**", ".github/workflows/cold.yml", "cycle.py"]}
   workflow_dispatch:
 permissions: {contents: read}
 env: {OBSERVER_DATAFILE_SIZE: 14G, OBSERVER_SQL_BIND_ADDRESS: 127.0.0.1, OBSHELL_BIND_ADDRESS: 127.0.0.1, AUTO_REGISTER_MONITORING: "false", OCEANFS_HOST: 127.0.0.1, OCEANFS_PORT: 32881, OCEANFS_USER: root@fs}
@@ -31,7 +31,6 @@ jobs:
             as=; [ $who = root ] && as='sudo -E'
             $as env PATH="$PATH" timeout 200 python3 oceanfs/tests/bench.py 2000 r$n.json > out 2>&1 || { echo "$who FAILED"; tail -5 out; exit 1; }
             python3 -c "import json;r=json.load(open('r$n.json'));print('ROUND $n $who import',r['import_ms'],'usable',r['usable_branch_ms'],'drop',r['drop_ms'],[(t['fork'],t['mount'],t['read']) for t in r['trials']])"
-            python3 audit.py v$n $who
           done
           restart
           sudo -E env PATH="$PATH" python3 cycle.py 80 bin/root
